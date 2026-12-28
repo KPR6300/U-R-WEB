@@ -154,24 +154,32 @@ app.post('/api/leads', rateLimit, async (req, res) => {
       'INSERT INTO leads (name, email, message, booking_date, booking_time, mobile) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, created_at'
     ).get(name, email, message, bookingDate, bookingTime, mobile);
 
+    let notificationSent = false;
     if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        secure: Number(process.env.SMTP_PORT) === 465,
-        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-      });
-      await transporter.sendMail({
-        from: process.env.MAIL_FROM || 'U R WEB <hello@urweb.com>',
-        to: process.env.MAIL_TO || 'hello@urweb.com',
-        replyTo: email,
-        subject: `New U R WEB call booking: ${bookingDate} at ${bookingTime}`,
-        text: `Name: ${name}\nEmail: ${email}\nMobile: ${mobile}\nCall: ${bookingDate} at ${bookingTime}\n\n${message}`,
-        html: `<p><strong>Name:</strong> ${escapeHtml(name)}</p><p><strong>Email:</strong> ${escapeHtml(email)}</p><p><strong>Mobile:</strong> ${escapeHtml(mobile)}</p><p><strong>Call:</strong> ${escapeHtml(bookingDate)} at ${escapeHtml(bookingTime)}</p><p>${escapeHtml(message).replaceAll('\n', '<br>')}</p>`
-      });
+      try {
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST,
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: Number(process.env.SMTP_PORT) === 465,
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+        });
+        await transporter.sendMail({
+          from: process.env.MAIL_FROM || `U R WEB <${process.env.ADMIN_EMAIL}>`,
+          to: process.env.MAIL_TO || process.env.ADMIN_EMAIL || 'urwebcreate@gmail.com',
+          replyTo: email,
+          subject: `New U R WEB call booking: ${bookingDate} at ${bookingTime}`,
+          text: `Name: ${name}\nEmail: ${email}\nMobile: ${mobile}\nCall: ${bookingDate} at ${bookingTime}\n\n${message}`,
+          html: `<p><strong>New call booking</strong></p><p><strong>Name:</strong> ${escapeHtml(name)}</p><p><strong>Email:</strong> ${escapeHtml(email)}</p><p><strong>Mobile:</strong> ${escapeHtml(mobile)}</p><p><strong>Call:</strong> ${escapeHtml(bookingDate)} at ${escapeHtml(bookingTime)}</p><p>${escapeHtml(message).replaceAll('\n', '<br>')}</p>`
+        });
+        notificationSent = true;
+      } catch (mailError) {
+        console.error('Admin booking notification failed:', mailError);
+      }
+    } else {
+      console.warn('SMTP is not configured; booking saved but admin notification was not sent.');
     }
 
-    res.status(201).json({ ok: true, id: lead.id });
+    res.status(201).json({ ok: true, id: lead.id, notificationSent });
   } catch (error) {
     console.error('Lead submission failed:', error);
     res.status(500).json({ error: 'We could not save your enquiry. Please try again.' });
