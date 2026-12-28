@@ -20,7 +20,7 @@ navLinks.querySelectorAll('a').forEach((link) => {
 });
 
 const revealTargets = document.querySelectorAll(
-  '.section-heading, .service-card, .project, .process-intro, .process-list article, .about-layout, .contact-layout'
+  '.section-heading, .service-card, .process-intro, .process-list article, .about-layout, .contact-layout'
 );
 
 revealTargets.forEach((element) => element.classList.add('reveal'));
