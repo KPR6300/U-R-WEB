@@ -28,7 +28,7 @@
         <a href="#process">Process</a>
         <a href="#about">About</a>
       </nav>
-      <a class="button button-small" href="#contact">Let's talk <span aria-hidden="true">↗</span></a>
+      <a class="button button-small" href="#contact">Book a call <span aria-hidden="true">↗</span></a>
       <button class="menu-button" type="button" aria-label="Open menu" aria-expanded="false">
         <span></span><span></span>
       </button>
@@ -44,17 +44,8 @@
           <h1>We build websites that mean <em>business.</em></h1>
           <p class="hero-text">Strategic design and development for ambitious brands. We turn your idea into a website that looks exceptional and performs even better.</p>
           <div class="hero-actions">
-            <a class="button" href="#contact">Start your project <span aria-hidden="true">↗</span></a>
+            <a class="button" href="#contact">Book a call <span aria-hidden="true">↗</span></a>
             <a class="text-link" href="#work">Explore our work <span aria-hidden="true">↓</span></a>
-          </div>
-          <div class="trusted">
-            <p>Trusted to build for</p>
-            <div class="trusted-list" aria-label="Example clients">
-              <span>ARC</span>
-              <span>MONO</span>
-              <span>kin</span>
-              <span>FORMA</span>
-            </div>
           </div>
         </div>
 
@@ -200,7 +191,7 @@
     <section class="contact" id="contact">
       <div class="container contact-layout">
         <div class="contact-copy">
-          <p class="kicker">Start a project</p>
+          <p class="kicker">Book a call</p>
           <h2>Have a website in mind?<br><em>Let's make it real.</em></h2>
         </div>
         <form class="contact-form" id="contact-form">
@@ -214,12 +205,30 @@
               <input type="email" name="email" autocomplete="email" required maxlength="160">
             </label>
           </div>
+          <div class="form-row booking-row">
+            <label>
+              <span>Call date</span>
+              <input type="date" name="booking_date" id="booking-date" required>
+            </label>
+            <label>
+              <span>Call time</span>
+              <select name="booking_time" required>
+                <option value="">Choose a time</option>
+                <option value="09:00">9:00 AM</option>
+                <option value="10:30">10:30 AM</option>
+                <option value="12:00">12:00 PM</option>
+                <option value="14:00">2:00 PM</option>
+                <option value="15:30">3:30 PM</option>
+                <option value="17:00">5:00 PM</option>
+              </select>
+            </label>
+          </div>
           <label>
             <span>Project details</span>
             <textarea name="message" required minlength="10" maxlength="3000" rows="4"></textarea>
           </label>
           <div class="form-actions">
-            <button class="button button-light" type="submit">Send enquiry <span>↗</span></button>
+            <button class="button button-light" type="submit">Book a call <span>↗</span></button>
             <p id="form-status" role="status"></p>
           </div>
         </form>
