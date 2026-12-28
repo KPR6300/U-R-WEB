@@ -45,6 +45,9 @@ if (!leadColumns.includes('booking_date')) {
 if (!leadColumns.includes('booking_time')) {
   db.exec('ALTER TABLE leads ADD COLUMN booking_time TEXT');
 }
+if (!leadColumns.includes('mobile')) {
+  db.exec('ALTER TABLE leads ADD COLUMN mobile TEXT');
+}
 
 async function ensureAdmin() {
   const email = (process.env.ADMIN_EMAIL || 'admin@urweb.com').trim().toLowerCase();
@@ -116,10 +119,14 @@ app.post('/api/leads', rateLimit, async (req, res) => {
   const message = typeof req.body.message === 'string' ? req.body.message.trim() : '';
   const bookingDate = typeof req.body.booking_date === 'string' ? req.body.booking_date : '';
   const bookingTime = typeof req.body.booking_time === 'string' ? req.body.booking_time : '';
+  const mobile = typeof req.body.mobile === 'string' ? req.body.mobile.trim() : '';
 
   if (name.length < 2 || name.length > 100) return res.status(400).json({ error: 'Please enter your name.' });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
     return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+  if (!/^[+\d][\d\s().-]{6,19}$/.test(mobile)) {
+    return res.status(400).json({ error: 'Please enter a valid mobile number.' });
   }
   if (message.length < 10 || message.length > 3000) {
     return res.status(400).json({ error: 'Please add at least 10 characters of project details.' });
@@ -144,8 +151,8 @@ app.post('/api/leads', rateLimit, async (req, res) => {
 
   try {
     const lead = db.prepare(
-      'INSERT INTO leads (name, email, message, booking_date, booking_time) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at'
-    ).get(name, email, message, bookingDate, bookingTime);
+      'INSERT INTO leads (name, email, message, booking_date, booking_time, mobile) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, created_at'
+    ).get(name, email, message, bookingDate, bookingTime, mobile);
 
     if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
       const transporter = nodemailer.createTransport({
@@ -159,8 +166,8 @@ app.post('/api/leads', rateLimit, async (req, res) => {
         to: process.env.MAIL_TO || 'hello@urweb.com',
         replyTo: email,
         subject: `New U R WEB call booking: ${bookingDate} at ${bookingTime}`,
-        text: `Name: ${name}\nEmail: ${email}\nCall: ${bookingDate} at ${bookingTime}\n\n${message}`,
-        html: `<p><strong>Name:</strong> ${escapeHtml(name)}</p><p><strong>Email:</strong> ${escapeHtml(email)}</p><p><strong>Call:</strong> ${escapeHtml(bookingDate)} at ${escapeHtml(bookingTime)}</p><p>${escapeHtml(message).replaceAll('\n', '<br>')}</p>`
+        text: `Name: ${name}\nEmail: ${email}\nMobile: ${mobile}\nCall: ${bookingDate} at ${bookingTime}\n\n${message}`,
+        html: `<p><strong>Name:</strong> ${escapeHtml(name)}</p><p><strong>Email:</strong> ${escapeHtml(email)}</p><p><strong>Mobile:</strong> ${escapeHtml(mobile)}</p><p><strong>Call:</strong> ${escapeHtml(bookingDate)} at ${escapeHtml(bookingTime)}</p><p>${escapeHtml(message).replaceAll('\n', '<br>')}</p>`
       });
     }
 
@@ -232,6 +239,7 @@ function dashboardPage(leads, email) {
     <tr>
       <td><strong>${escapeHtml(lead.name)}</strong><br><a href="mailto:${escapeHtml(lead.email)}">${escapeHtml(lead.email)}</a></td>
       <td class="message">${escapeHtml(lead.message)}</td>
+      <td><a href="tel:${escapeHtml(lead.mobile || '')}">${escapeHtml(lead.mobile || '-')}</a></td>
       <td><strong>${lead.booking_date ? escapeHtml(lead.booking_date) : '-'}</strong><br>${lead.booking_time ? escapeHtml(lead.booking_time) : 'Enquiry only'}</td>
       <td>${escapeHtml(lead.created_at)}</td>
       <td><form method="post" action="/admin/leads/${lead.id}/status"><select name="status" onchange="this.form.submit()">
@@ -243,7 +251,7 @@ function dashboardPage(leads, email) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>U R WEB Leads</title><style>
   :root{--ink:#10211c;--lime:#c8df72;--paper:#f4f1e8}*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:var(--paper);color:var(--ink)}header{height:72px;background:white;border-bottom:1px solid #dfe4df;display:flex;align-items:center;justify-content:space-between;padding:0 32px}.brand{font-weight:bold}.brand b{color:#647168}.actions{display:flex;align-items:center;gap:14px;font-size:13px}.actions button{border:1px solid #ccd3ce;background:white;border-radius:5px;padding:8px 12px;cursor:pointer}main{max-width:1180px;margin:auto;padding:40px 32px}h1{margin:0 0 24px}.table-wrap{overflow-x:auto;background:white;border-radius:8px;box-shadow:0 10px 30px rgba(16,33,28,.08)}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:16px;border-bottom:1px solid #edf0ed;vertical-align:top;font-size:13px}th{text-transform:uppercase;font-size:10px;color:#78827d}td a{color:inherit}.message{max-width:420px;white-space:pre-wrap}select{border:1px solid #ccd3ce;border-radius:4px;padding:7px}.delete{border:0;background:none;color:#a33d28;cursor:pointer}.empty{text-align:center;padding:60px;color:#78827d}</style></head>
   <body><header><div class="brand">U R <b>WEB</b></div><div class="actions"><span>${escapeHtml(email)}</span><form method="post" action="/admin/logout"><button>Log out</button></form></div></header>
-  <main><h1>Project enquiries & call bookings</h1><div class="table-wrap"><table><thead><tr><th>Contact</th><th>Project</th><th>Call</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="6">No enquiries or bookings yet.</td></tr>'}</tbody></table></div></main></body></html>`;
+  <main><h1>Project enquiries & call bookings</h1><div class="table-wrap"><table><thead><tr><th>Contact</th><th>Project</th><th>Mobile</th><th>Call</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="7">No enquiries or bookings yet.</td></tr>'}</tbody></table></div></main></body></html>`;
 }
 
 if (require.main === module) {
