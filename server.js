@@ -4,6 +4,7 @@ const express = require('express');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
 const nodemailer = require('nodemailer');
+const webpush = require('web-push');
 const { DatabaseSync } = require('node:sqlite');
 
 const root = __dirname;
@@ -36,7 +37,22 @@ db.exec(`
     email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
+
+if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT || `mailto:${process.env.ADMIN_EMAIL}`,
+    process.env.VAPID_PUBLIC_KEY,
+    process.env.VAPID_PRIVATE_KEY
+  );
+}
 
 const leadColumns = db.prepare('PRAGMA table_info(leads)').all().map((column) => column.name);
 if (!leadColumns.includes('booking_date')) {
@@ -109,8 +125,62 @@ function requireAuth(req, res, next) {
   res.redirect('/admin/login');
 }
 
+async function sendBookingPush(lead) {
+  if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return;
+  const subscriptions = db.prepare('SELECT * FROM push_subscriptions').all();
+  const payload = JSON.stringify({
+    title: 'New call booking',
+    body: `${lead.name} booked ${lead.booking_date} at ${lead.booking_time}`,
+    url: '/admin',
+    tag: `booking-${lead.id}`
+  });
+
+  await Promise.allSettled(subscriptions.map(async (subscription) => {
+    try {
+      await webpush.sendNotification({
+        endpoint: subscription.endpoint,
+        keys: { p256dh: subscription.p256dh, auth: subscription.auth }
+      }, payload);
+    } catch (error) {
+      if (error.statusCode === 404 || error.statusCode === 410) {
+        db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(subscription.endpoint);
+      } else {
+        console.error('Admin push notification failed:', error);
+      }
+    }
+  }));
+}
+
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, service: 'U R WEB' });
+});
+
+app.get('/api/push/public-key', requireAuth, (req, res) => {
+  res.json({ publicKey: process.env.VAPID_PUBLIC_KEY || '' });
+});
+
+app.post('/api/push/subscriptions', requireAuth, (req, res) => {
+  const subscription = req.body;
+  if (!subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) {
+    return res.status(400).json({ error: 'Invalid push subscription.' });
+  }
+  try {
+    db.prepare(`
+      INSERT INTO push_subscriptions (endpoint, p256dh, auth)
+      VALUES (?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth
+    `).run(subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth);
+    res.status(201).json({ ok: true });
+  } catch (error) {
+    console.error('Push subscription failed:', error);
+    res.status(500).json({ error: 'Unable to enable notifications.' });
+  }
+});
+
+app.delete('/api/push/subscriptions', requireAuth, (req, res) => {
+  const endpoint = String(req.body.endpoint || '');
+  db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+  res.json({ ok: true });
 });
 
 app.post('/api/leads', rateLimit, async (req, res) => {
@@ -151,8 +221,9 @@ app.post('/api/leads', rateLimit, async (req, res) => {
 
   try {
     const lead = db.prepare(
-      'INSERT INTO leads (name, email, message, booking_date, booking_time, mobile) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, created_at'
+      'INSERT INTO leads (name, email, message, booking_date, booking_time, mobile) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, name, email, message, booking_date, booking_time, mobile, created_at'
     ).get(name, email, message, bookingDate, bookingTime, mobile);
+    await sendBookingPush(lead);
 
     let notificationSent = false;
     if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
@@ -258,8 +329,61 @@ function dashboardPage(leads, email) {
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>U R WEB Leads</title><style>
   :root{--ink:#10211c;--lime:#c8df72;--paper:#f4f1e8}*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:var(--paper);color:var(--ink)}header{height:72px;background:white;border-bottom:1px solid #dfe4df;display:flex;align-items:center;justify-content:space-between;padding:0 32px}.brand{font-weight:bold}.brand b{color:#647168}.actions{display:flex;align-items:center;gap:14px;font-size:13px}.actions button{border:1px solid #ccd3ce;background:white;border-radius:5px;padding:8px 12px;cursor:pointer}main{max-width:1180px;margin:auto;padding:40px 32px}h1{margin:0 0 24px}.table-wrap{overflow-x:auto;background:white;border-radius:8px;box-shadow:0 10px 30px rgba(16,33,28,.08)}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:16px;border-bottom:1px solid #edf0ed;vertical-align:top;font-size:13px}th{text-transform:uppercase;font-size:10px;color:#78827d}td a{color:inherit}.message{max-width:420px;white-space:pre-wrap}select{border:1px solid #ccd3ce;border-radius:4px;padding:7px}.delete{border:0;background:none;color:#a33d28;cursor:pointer}.empty{text-align:center;padding:60px;color:#78827d}</style></head>
-  <body><header><div class="brand">U R <b>WEB</b></div><div class="actions"><span>${escapeHtml(email)}</span><form method="post" action="/admin/logout"><button>Log out</button></form></div></header>
-  <main><h1>Project enquiries & call bookings</h1><div class="table-wrap"><table><thead><tr><th>Contact</th><th>Project</th><th>Mobile</th><th>Call</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="7">No enquiries or bookings yet.</td></tr>'}</tbody></table></div></main></body></html>`;
+  <body><header><div class="brand">U R <b>WEB</b></div><div class="actions"><span>${escapeHtml(email)}</span><button id="push-button" type="button">Enable notifications</button><form method="post" action="/admin/logout"><button>Log out</button></form></div></header>
+  <main><h1>Project enquiries & call bookings</h1><div class="table-wrap"><table><thead><tr><th>Contact</th><th>Project</th><th>Mobile</th><th>Call</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="7">No enquiries or bookings yet.</td></tr>'}</tbody></table></div></main>
+  <script>
+    const pushButton = document.querySelector('#push-button');
+    const urlBase64ToUint8Array = (base64String) => {
+      const padding = '='.repeat((4 - base64String.length % 4) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64);
+      return Uint8Array.from([...raw].map((character) => character.charCodeAt(0)));
+    };
+
+    async function enableNotifications() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        pushButton.textContent = 'Push not supported';
+        pushButton.disabled = true;
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        pushButton.textContent = 'Permission blocked';
+        return;
+      }
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      const keyResponse = await fetch('/api/push/public-key');
+      const { publicKey } = await keyResponse.json();
+      if (!publicKey) throw new Error('VAPID public key is unavailable.');
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey)
+      });
+      await fetch('/api/push/subscriptions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(subscription)
+      });
+      pushButton.textContent = 'Notifications enabled';
+      pushButton.disabled = true;
+    }
+
+    pushButton.addEventListener('click', () => enableNotifications().catch((error) => {
+      console.error(error);
+      pushButton.textContent = 'Try again';
+    }));
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(async () => {
+        const registration = await navigator.serviceWorker.getRegistration();
+        const subscription = await registration?.pushManager.getSubscription();
+        if (subscription) {
+          pushButton.textContent = 'Notifications enabled';
+          pushButton.disabled = true;
+        }
+      });
+    }
+  </script></body></html>`;
 }
 
 if (require.main === module) {
